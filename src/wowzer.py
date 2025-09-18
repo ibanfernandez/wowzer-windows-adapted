@@ -4,9 +4,10 @@ import main
 
 APP_NAME = 'wowzer'
 APP_VERSION = '0.0.1'
-AUTHOR = 'Frank Pereny'
-COPYRIGHT_YEAR = '2022'
-WEBSITE_LINK = 'https://github.com/fjpereny/wowzer'
+AUTHOR = 'IBAN FERNÁNDEZ'
+ORIGINAL_AUTHOR = 'FRANK PERENY'
+COPYRIGHT_YEAR = '2025'
+WEBSITE_LINK = 'https://github.com/ibanfernandez/wowzer-windows-adapted'
 
 
 def run():

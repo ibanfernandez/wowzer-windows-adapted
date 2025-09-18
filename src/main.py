@@ -1,17 +1,15 @@
-
 from PIL import Image, ImageGrab
 import time
 from threading import Thread
 import wowzer
-from Xlib import display, X
+import pyautogui  # Asegúrate de instalarlo con `pip install pyautogui`
 import numpy as np
 import cv2 as cv    
 
-import sight.mana_bar as mana_bar
 import fishing.fishing_agent as fishing_agent
 
 
-FPS_REPORT_DELAY = 3
+FPS_REPORT_DELAY = 5
 
 
 class MainAgent:
@@ -22,18 +20,15 @@ class MainAgent:
         self.cur_img = None
         self.cur_imgHSV = None
 
-        self.zone = "Feralas"
+        self.zone = "Azshara"
         self.time = "day"
+        print("Default zone " + self.zone + " set.")
 
 
 def update_screen(agent):
     print("Starting computer vision screen update...")
-    dsp = display.Display()
-    screen = dsp.screen()
-    width = screen.width_in_pixels
-    height = screen.height_in_pixels
+    width, height = pyautogui.size()  # Obtiene la resolución de la pantalla en Windows
     print("Detected display resolution: " + str(width) + " x " + str(height))
-
 
     loop_time = time.time()
     fps_print_time = time.time()
@@ -76,6 +71,7 @@ def run():
             update_screen_thread.start()
 
         elif user_input == 'f':        
+            time.sleep(3)
             agent = fishing_agent.FishingAgent(main_agent)
             agent.run()
 
@@ -84,6 +80,10 @@ def run():
             print('\tOptions:')
             print('\t\tDustwallow')
             print('\t\tFeralas')
+            print('\t\tStormwind')
+            print('\t\tTanaris')
+            print('\t\tHinterlands')
+            print('\t\tAzshara')
             main_agent.zone = input().title().strip()
 
         elif user_input == 'q':
