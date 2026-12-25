@@ -1,0 +1,138 @@
+"""Finding the bobber and detecting bites. No input or screen access here."""
+from dataclasses import dataclass
+
+import cv2 as cv
+import numpy as np
+
+# The original template only covers the feathers: the cork is at this offset
+# from its top-left corner.
+ORIGINAL_CLICK_OFFSET = (32, 5)
+
+# A bite is any of these conditions on the HSV pixel at the bobber.
+# "Auto" follows the movement of the bobber instead, so it fits any zone.
+AUTO = "Auto"
+ZONES = {
+    AUTO: None,
+    "Azshara": {"s_below": 80, "v_above": 200},
+    "Dustwallow": {"h_from": 20, "s_below": 60, "v_below": 40},
+    "Feralas": {"h_from": 70},  # measured at night
+    "Hinterlands": {"s_below": 90, "v_above": 180},
+    "Stormwind": {"s_below": 85, "v_above": 215},
+    "Tanaris": {"v_above": 200},
+}
+
+
+@dataclass
+class Template:
+    name: str
+    image: np.ndarray
+    click_offset: tuple
+
+
+@dataclass
+class Match:
+    score: float
+    point: tuple
+    box: tuple
+    name: str
+
+
+def load_templates(assets_dir):
+    """Calibrated templates replace the original one when there are any."""
+    paths = sorted(assets_dir.glob("calibrated_*.png"))
+    original = not paths
+    if original:
+        paths = [assets_dir / "fishing_target.png"]
+    templates = []
+    for path in paths:
+        # imdecode, because imread fails on Windows paths with accents
+        image = cv.imdecode(np.fromfile(path, dtype=np.uint8), cv.IMREAD_COLOR)
+        if image is None:
+            raise ValueError(f"Cannot read template {path}")
+        height, width = image.shape[:2]
+        offset = ORIGINAL_CLICK_OFFSET if original else (width // 2, height // 2)
+        templates.append(Template(path.name, image, offset))
+    return templates
+
+
+def find_bobber(image, templates, scales, region):
+    """Return the best match in the region, whatever its score, or None."""
+    height, width = image.shape[:2]
+    x1, y1 = int(region[0] * width), int(region[1] * height)
+    x2, y2 = int(region[2] * width), int(region[3] * height)
+    area = image[y1:y2, x1:x2]
+    best = None
+    for template in templates:
+        for scale in scales:
+            target = template.image
+            if scale != 1:
+                target = cv.resize(target, None, fx=scale, fy=scale)
+            th, tw = target.shape[:2]
+            if th > area.shape[0] or tw > area.shape[1]:
+                continue
+            _, score, _, (x, y) = cv.minMaxLoc(cv.matchTemplate(area, target, cv.TM_CCOEFF_NORMED))
+            if best is None or score > best.score:
+                x, y = x + x1, y + y1
+                point = (min(width - 1, x + round(template.click_offset[0] * scale)),
+                         min(height - 1, y + round(template.click_offset[1] * scale)))
+                best = Match(score, point, (x, y, x + tw, y + th), template.name)
+    return best
+
+
+def is_bite_color(hsv, rule):
+    h, s, v = (int(value) for value in hsv)
+    return (h >= rule.get("h_from", 256) or s < rule.get("s_below", -1)
+            or v > rule.get("v_above", 256) or v < rule.get("v_below", -1))
+
+
+class ColorBite:
+    """Fixed colour thresholds, as in the Classic version."""
+
+    def __init__(self, rule):
+        self.rule = rule
+
+    def update(self, image, center):
+        pixel = image[center[1]:center[1] + 1, center[0]:center[0] + 1]
+        return is_bite_color(cv.cvtColor(pixel, cv.COLOR_BGR2HSV)[0, 0], self.rule)
+
+
+class MotionBite:
+    """Learns how the bobber floats, then looks for a sink or a splash."""
+
+    PATCH = 20  # half size in pixels of the image that is followed
+
+    def __init__(self, dip_pixels, splash_drop, learn_frames=20):
+        self.dip_pixels = dip_pixels
+        self.splash_drop = splash_drop
+        self.learn_frames = learn_frames
+        self.patch = None
+        self.history = []
+        self.baseline = None
+        self.hits = 0
+        self.dip = self.drop = 0.0
+
+    def update(self, image, center):
+        if self.patch is None:
+            x, y = center
+            size = self.PATCH
+            self.patch = image[max(0, y - size):y + size, max(0, x - size):x + size].copy()
+            return False
+        _, score, _, (_, y) = cv.minMaxLoc(cv.matchTemplate(image, self.patch, cv.TM_CCOEFF_NORMED))
+        if self.baseline is None:
+            self.history.append((y, score))
+            if len(self.history) >= self.learn_frames:
+                self.baseline = np.median(self.history, axis=0)
+            return False
+        self.dip = float(y - self.baseline[0])
+        self.drop = float(self.baseline[1] - score)
+        bite = self.dip >= self.dip_pixels or self.drop >= self.splash_drop
+        # Two frames in a row, so that a single glint does not count
+        self.hits = self.hits + 1 if bite else 0
+        return self.hits >= 2
+
+
+def make_detector(zone, config):
+    rule = ZONES[zone]
+    if rule is None:
+        return MotionBite(config.dip_pixels, config.splash_drop)
+    return ColorBite(rule)

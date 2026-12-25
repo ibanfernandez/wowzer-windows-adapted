@@ -1,0 +1,50 @@
+"""User settings, read from config.json in the project folder."""
+import json
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+CONFIG_PATH = PROJECT_DIR / "config.json"
+DEBUG_DIR = PROJECT_DIR / "debug"
+ASSETS_DIR = Path(__file__).resolve().parent / "fishing" / "assets"
+
+
+@dataclass
+class Config:
+    # Text the game window title must contain. "" disables the check and
+    # uses the whole primary monitor.
+    window_title: str = "World of Warcraft"
+    stop_key: str = "f10"  # f1 to f12, works while the game has focus
+    cast_key: str = "1"
+    lure_enabled: bool = False
+    lure_key: str = "2"
+    lure_interval: float = 605
+    clams_enabled: bool = False
+    clams_key: str = "3"
+    clams_interval: float = 1200
+    fishing_timeout: float = 30
+    max_failed_casts: int = 10
+    match_threshold: float = 0.725
+    match_scales: tuple = (1.0, 0.9, 1.1)
+    # left, top, right, bottom as fractions of the game window
+    search_region: tuple = (0.15, 0.0, 0.85, 0.75)
+    # Zone "Auto": how far the bobber must sink, or how much its image must
+    # change (0 to 1), to count as a bite.
+    dip_pixels: float = 5
+    splash_drop: float = 0.35
+
+
+def load_config(path=CONFIG_PATH):
+    if not Path(path).exists():
+        return Config()
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    unknown = set(data) - {f.name for f in fields(Config)}
+    if unknown:
+        raise ValueError("Unknown settings in config.json: " + ", ".join(sorted(unknown)))
+    config = Config(**data)
+    left, top, right, bottom = config.search_region
+    if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+        raise ValueError("search_region must be [left, top, right, bottom] between 0 and 1")
+    if config.stop_key.lower() not in {f"f{n}" for n in range(1, 13)}:
+        raise ValueError("stop_key must be a key from f1 to f12")
+    return config
