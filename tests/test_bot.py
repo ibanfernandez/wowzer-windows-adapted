@@ -16,7 +16,7 @@ import main
 from config import Config, load_config
 from fishing import fishing_agent
 from fishing.fishing_agent import FishingAgent
-from fishing.vision import AUTO, ZONES, MotionBite, find_bobber, is_bite_color, load_templates
+from fishing.vision import AUTO, ZONES, ColorBite, MotionBite, find_bobber, is_bite_color, load_templates, make_detector
 
 ASSETS = ROOT / "src" / "fishing" / "assets"
 
@@ -38,25 +38,37 @@ def shift_down(image, pixels):
 
 class FindBobber(unittest.TestCase):
     def find(self, name):
-        config = Config()
-        return find_bobber(spot(name), original_templates(), config.match_scales, config.search_region)
+        # The Azshara picture is hazy
+        config = Config(min_color_contrast=0.08) if name.startswith("Azshara") else Config()
+        return find_bobber(spot(name), original_templates(), config)
+
+    def test_forever_water_is_not_a_bobber(self):
+        image = spot("Forever spot.png")
+        image[135:220, 300:395] = image[235:320, 300:395]  # cover the bobber with water
+        match = find_bobber(image, original_templates(), Config())
+        self.assertGreater(match.score, 0.725)  # the shape alone would be fooled
+        self.assertFalse(match.found)
 
     def test_finds_it_in_known_spots(self):
-        for name, (x, y) in {"Azshara spot.jpg": (975, 35), "Tanaris spot.png": (1033, 100)}.items():
+        # Boxes around the visible cork: left, top, right, bottom
+        corks = {"Azshara spot.jpg": (962, 37, 987, 51), "Tanaris spot.png": (1017, 93, 1048, 128),
+                 "Forever spot.png": (350, 175, 384, 212)}
+        for name, (left, top, right, bottom) in corks.items():
             match = self.find(name)
-            self.assertGreaterEqual(match.score, 0.725)
-            self.assertLess(abs(match.point[0] - x), 25)
-            self.assertLess(abs(match.point[1] - y), 25)
+            self.assertTrue(match.found, name)
+            self.assertTrue(left < match.point[0] < right, (name, match.point))
+            self.assertTrue(top < match.point[1] < bottom, (name, match.point))
 
     def test_rejects_unknown_light(self):
-        self.assertLess(self.find("Fishing Example.png").score, 0.725)
+        self.assertFalse(self.find("Fishing Example.png").found)
 
     def test_calibrated_template_replaces_original(self):
         image = spot("Fishing Example.png")
         with tempfile.TemporaryDirectory(prefix="calibración ") as folder:
             fishing_agent.save_image(Path(folder) / "calibrated_1.png", image[420:480, 628:716])
             templates = load_templates(Path(folder))
-        match = find_bobber(image, templates, (1.0, 0.9, 1.1), Config().search_region)
+        match = find_bobber(image, templates, Config())
+        self.assertTrue(match.found)
         self.assertGreater(match.score, 0.95)
         self.assertEqual(match.point, (672, 450))
 
@@ -68,6 +80,17 @@ class Bites(unittest.TestCase):
     def play(self, offsets):
         detector = MotionBite(5, 0.35)
         return [detector.update(shift_down(self.water, dy), (45, 45)) for dy in offsets]
+
+    def test_works_on_the_forever_bobber(self):
+        self.water = spot("Forever spot.png")[140:230, 322:412]
+        self.test_floating_is_not_a_bite()
+        self.test_sinking_is_a_bite()
+
+    def test_colour_zones_use_the_original_pixel(self):
+        image = np.zeros((90, 90, 3), np.uint8)
+        image[25, 53] = 255  # 8 right and 20 up from the cork
+        self.assertTrue(ColorBite({"v_above": 200}).update(image, (45, 45)))
+        self.assertFalse(ColorBite({"v_above": 200}).update(image, (40, 45)))
 
     def test_floating_is_not_a_bite(self):
         floating = [round(2 * np.sin(n / 5)) for n in range(300)]
@@ -172,9 +195,19 @@ class Settings(unittest.TestCase):
 
     def test_bad_zone_is_rejected(self):
         app = main.App()
-        with mock.patch("builtins.input", return_value="Azsara"), mock.patch("builtins.print"):
+        self.assertEqual(app.zone, "Ventormenta")
+        with mock.patch("builtins.input", side_effect=["Azsara", "stormwind"]), mock.patch("builtins.print"):
             app.choose_zone()
-        self.assertEqual(app.zone, AUTO)
+            self.assertEqual(app.zone, "Ventormenta")
+            app.choose_zone()
+            self.assertEqual(app.zone, "Stormwind")
+
+    def test_preset_changes_only_its_zone(self):
+        config = Config(presets={"Ventormenta": {"dip_pixels": 3}})
+        self.assertEqual(config.for_zone("Ventormenta").dip_pixels, 3)
+        self.assertEqual(config.for_zone(AUTO).dip_pixels, 5)
+        self.assertIsInstance(make_detector("Ventormenta", config), MotionBite)
+        self.assertIsInstance(make_detector("Stormwind", config), ColorBite)
 
 
 if __name__ == "__main__":

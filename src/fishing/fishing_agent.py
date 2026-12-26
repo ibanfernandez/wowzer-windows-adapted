@@ -138,15 +138,15 @@ class FishingAgent:
     def find(self, attempts=10):
         best = None
         for _ in range(attempts):
-            match = find_bobber(self.screen.grab(), self.templates,
-                                self.config.match_scales, self.config.search_region)
-            if match and match.score >= self.config.match_threshold:
-                print(f"Bobber found ({match.score:.2f})")
+            match = find_bobber(self.screen.grab(), self.templates, self.config)
+            if match and match.found:
+                print(f"Bobber found (score {match.score:.2f}, colour {match.contrast:.2f})")
                 return match
-            if match and (best is None or match.score > best):
-                best = match.score
+            if match and (best is None or match.score > best.score):
+                best = match
             self.pause(0.1)
-        print(f"Bobber not found (best {best or 0:.2f}, needs {self.config.match_threshold})")
+        if best:
+            print(f"Bobber not found (best score {best.score:.2f}, colour {best.contrast:.2f})")
         return None
 
     def watch(self, point, end):

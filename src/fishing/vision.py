@@ -6,7 +6,10 @@ import numpy as np
 
 # The original template only covers the feathers: the cork is at this offset
 # from its top-left corner.
-ORIGINAL_CLICK_OFFSET = (32, 5)
+ORIGINAL_CLICK_OFFSET = (24, 25)
+# The colours in ZONES were measured on the water above and to the right of the
+# cork, so colour zones keep looking there.
+COLOR_PIXEL_SHIFT = (8, -20)
 
 # A bite is any of these conditions on the HSV pixel at the bobber.
 # "Auto" follows the movement of the bobber instead, so it fits any zone.
@@ -35,6 +38,8 @@ class Match:
     point: tuple
     box: tuple
     name: str
+    contrast: float
+    found: bool
 
 
 def load_templates(assets_dir):
@@ -55,27 +60,57 @@ def load_templates(assets_dir):
     return templates
 
 
-def find_bobber(image, templates, scales, region):
-    """Return the best match in the region, whatever its score, or None."""
+def color_contrast(image, width, height):
+    """How much red and blue vary in the width x height box at each position.
+
+    The bobber has a red and a blue feather. Waves can have the same shape as
+    the template, but their red to blue ratio hardly changes.
+    """
+    pixels = image.astype(np.float32)
+    blue, red = pixels[:, :, 0], pixels[:, :, 2]
+    ratio = (red - blue) / (red + blue + 20)
+    rows, columns = image.shape[0] - height + 1, image.shape[1] - width + 1
+
+    def mean(values):
+        return cv.blur(values, (width, height), anchor=(0, 0))[:rows, :columns]
+
+    return np.sqrt(np.maximum(mean(ratio * ratio) - mean(ratio) ** 2, 0))
+
+
+def find_bobber(image, templates, config):
+    """Return the best match, or None if no template fits in the region.
+
+    Check match.found: when nothing passes, it is the closest candidate.
+    """
+    region = config.search_region
     height, width = image.shape[:2]
     x1, y1 = int(region[0] * width), int(region[1] * height)
     x2, y2 = int(region[2] * width), int(region[3] * height)
     area = image[y1:y2, x1:x2]
     best = None
     for template in templates:
-        for scale in scales:
+        for scale in config.match_scales:
             target = template.image
             if scale != 1:
                 target = cv.resize(target, None, fx=scale, fy=scale)
             th, tw = target.shape[:2]
             if th > area.shape[0] or tw > area.shape[1]:
                 continue
-            _, score, _, (x, y) = cv.minMaxLoc(cv.matchTemplate(area, target, cv.TM_CCOEFF_NORMED))
-            if best is None or score > best.score:
+            scores = cv.matchTemplate(area, target, cv.TM_CCOEFF_NORMED)
+            contrasts = color_contrast(area, tw, th)
+            # A template calibrated in tinted light has little contrast itself
+            needed = min(config.min_color_contrast, float(color_contrast(target, tw, th)[0, 0]) / 2)
+            valid = (contrasts >= needed).astype(np.uint8)
+            _, score, _, (x, y) = cv.minMaxLoc(scores, valid)
+            found = bool(valid.any()) and score >= config.match_threshold
+            if not found:
+                _, score, _, (x, y) = cv.minMaxLoc(scores)
+            if best is None or (found, score) > (best.found, best.score):
+                contrast = float(contrasts[y, x])
                 x, y = x + x1, y + y1
                 point = (min(width - 1, x + round(template.click_offset[0] * scale)),
                          min(height - 1, y + round(template.click_offset[1] * scale)))
-                best = Match(score, point, (x, y, x + tw, y + th), template.name)
+                best = Match(score, point, (x, y, x + tw, y + th), template.name, contrast, found)
     return best
 
 
@@ -92,7 +127,9 @@ class ColorBite:
         self.rule = rule
 
     def update(self, image, center):
-        pixel = image[center[1]:center[1] + 1, center[0]:center[0] + 1]
+        x = min(image.shape[1] - 1, max(0, center[0] + COLOR_PIXEL_SHIFT[0]))
+        y = min(image.shape[0] - 1, max(0, center[1] + COLOR_PIXEL_SHIFT[1]))
+        pixel = image[y:y + 1, x:x + 1]
         return is_bite_color(cv.cvtColor(pixel, cv.COLOR_BGR2HSV)[0, 0], self.rule)
 
 
@@ -132,7 +169,7 @@ class MotionBite:
 
 
 def make_detector(zone, config):
-    rule = ZONES[zone]
+    rule = ZONES.get(zone)  # presets with a new name have no colours
     if rule is None:
         return MotionBite(config.dip_pixels, config.splash_drop)
     return ColorBite(rule)

@@ -11,8 +11,17 @@
   "fishing_timeout": 30,
   "max_failed_casts": 10,
   "match_threshold": 0.725,
+  "min_color_contrast": 0.15,
   "match_scales": [1.0, 0.9, 1.1],
   "search_region": [0.15, 0.0, 0.85, 0.75],
   "dip_pixels": 5,
-  "splash_drop": 0.35
+  "splash_drop": 0.35,
+  "zone": "Ventormenta",
+  "presets": {
+    "Ventormenta": {
+      "min_color_contrast": 0.15,
+      "dip_pixels": 5,
+      "splash_drop": 0.35
+    }
+  }
 }

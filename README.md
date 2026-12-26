@@ -45,9 +45,12 @@ The original template is used until you calibrate. Calibrate again if the light 
 | --- | --- |
 | `window_title` | Text in the title of the game window |
 | `match_threshold` | Lower it if the bobber is not found, raise it if it clicks elsewhere |
+| `min_color_contrast` | Rejects waves that look like the bobber. Lower it to 0.08 in fog or haze |
 | `search_region` | Part of the window to search: left, top, right, bottom, from 0 to 1 |
 | `dip_pixels` | `Auto` zone: how far the bobber must sink. Raise it if it clicks too early |
 | `splash_drop` | `Auto` zone: how much the image must change. Raise it if it clicks too early |
+| `zone` | Zone selected at start |
+| `presets` | Settings that change in one zone. `Ventormenta` is the one for Stormwind in Forever; `Stormwind` has the Classic colours |
 | `lure_enabled`, `clams_enabled` | Press keys 2 and 3 from time to time |
 
 ## 🧪 Tests

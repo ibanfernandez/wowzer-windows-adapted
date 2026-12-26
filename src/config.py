@@ -1,6 +1,6 @@
 """User settings, read from config.json in the project folder."""
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -25,6 +25,8 @@ class Config:
     fishing_timeout: float = 30
     max_failed_casts: int = 10
     match_threshold: float = 0.725
+    # Rejects waves shaped like the bobber. Lower it (0.08) in fog or haze.
+    min_color_contrast: float = 0.15
     match_scales: tuple = (1.0, 0.9, 1.1)
     # left, top, right, bottom as fractions of the game window
     search_region: tuple = (0.15, 0.0, 0.85, 0.75)
@@ -32,13 +34,23 @@ class Config:
     # change (0 to 1), to count as a bite.
     dip_pixels: float = 5
     splash_drop: float = 0.35
+    zone: str = "Auto"  # selected at start
+    # Settings that change in a zone: {"Zone": {"dip_pixels": 4}}. A preset with
+    # a new name detects bites like Auto.
+    presets: dict = field(default_factory=dict)
+
+    def for_zone(self, zone):
+        return replace(self, **self.presets.get(zone, {}))
 
 
 def load_config(path=CONFIG_PATH):
     if not Path(path).exists():
         return Config()
     data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    unknown = set(data) - {f.name for f in fields(Config)}
+    known = {f.name for f in fields(Config)}
+    unknown = set(data) - known
+    for preset in data.get("presets", {}).values():
+        unknown |= set(preset) - (known - {"zone", "presets"})
     if unknown:
         raise ValueError("Unknown settings in config.json: " + ", ".join(sorted(unknown)))
     config = Config(**data)

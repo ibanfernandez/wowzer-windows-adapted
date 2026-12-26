@@ -12,7 +12,7 @@ from screen import Screen
 
 class App:
     def __init__(self):
-        self.zone = AUTO
+        self.zone = load_config().zone
         self.stop_event = Event()
         self.thread = None
 
@@ -24,7 +24,7 @@ class App:
         if self.fishing:
             print("Already fishing.")
             return
-        config = load_config()  # read again, so edits apply without a restart
+        config = load_config().for_zone(self.zone)  # read again, so edits apply without a restart
         self.stop_event.clear()
         self.thread = Thread(target=self._fish, args=(config, self.zone), name="fishing", daemon=True)
         self.thread.start()
@@ -60,18 +60,19 @@ class App:
 
     def test(self):
         """Show what the bot would click, without clicking."""
-        config = load_config()
+        config = load_config().for_zone(self.zone)
         image = self.capture_game(config)
-        match = find_bobber(image, load_templates(ASSETS_DIR), config.match_scales, config.search_region)
+        match = find_bobber(image, load_templates(ASSETS_DIR), config)
         if match is None:
             raise Stopped("The search region is smaller than the template.")
-        found = match.score >= config.match_threshold
-        color = (0, 255, 0) if found else (0, 0, 255)
+        color = (0, 255, 0) if match.found else (0, 0, 255)
         cv.rectangle(image, match.box[:2], match.box[2:], color, 2)
         cv.drawMarker(image, match.point, color, cv.MARKER_CROSS, 20, 2)
         path = save_image(DEBUG_DIR / "test.png", image)
-        print(f"{'FOUND' if found else 'NOT FOUND'}: score {match.score:.2f} "
-              f"(needs {config.match_threshold}) with {match.name}. See {path}")
+        print(f"{'FOUND' if match.found else 'NOT FOUND'}: "
+              f"score {match.score:.2f} (needs {config.match_threshold}), "
+              f"colour {match.contrast:.2f} (needs {config.min_color_contrast}), "
+              f"with {match.name}. See {path}")
 
     def calibrate(self):
         """Save a new bobber template from the game."""
@@ -91,9 +92,11 @@ class App:
         print(f"Saved {path}. Check it with T. Delete the file to undo.")
 
     def choose_zone(self):
-        print("Enter zone name (Auto works in any zone): " + ", ".join(ZONES))
-        name = input().strip().title()
-        if name not in ZONES:
+        zones = list(dict.fromkeys([*load_config().presets, *ZONES]))
+        print(f"Current zone: {self.zone}. Enter zone name ({AUTO} works in any zone): " + ", ".join(zones))
+        typed = input().strip().lower()
+        name = next((zone for zone in zones if zone.lower() == typed), None)
+        if name is None:
             print(f"Unknown zone. Still using {self.zone}.")
             return
         self.zone = name
@@ -112,6 +115,7 @@ def print_menu():
 
 def run():
     app = App()
+    print(f"Zone: {app.zone}")
     print_menu()
     while True:
         try:
