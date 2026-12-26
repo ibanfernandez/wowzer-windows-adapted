@@ -5,7 +5,7 @@ from threading import Event, Thread
 
 import cv2 as cv
 
-from config import ASSETS_DIR, DEBUG_DIR, load_config
+from config import ASSETS_DIR, DEBUG_DIR, LOGS_DIR, load_config
 from fishing.fishing_agent import FishingAgent, Stopped, save_image
 from fishing.vision import ZONES, find_bobber, load_templates
 from screen import Screen
@@ -157,7 +157,9 @@ def run(version=""):
                 if not app.handle(line.strip().lower()):
                     break
         else:
-            with Panel(app.header) as panel:
+            log_path = LOGS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}.log"
+            with Panel(app.header, log_path) as panel:
+                print(f"This log is saved in {log_path}")
                 print("Ready. Press a key from the list above, without Enter.")
                 while app.handle(panel.read_key()):
                     panel.draw()

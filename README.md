@@ -63,6 +63,10 @@ Calibrate again if the light changes a lot. All calibrations are used together, 
 | `lure_enabled`, `clams_enabled` | Press keys 2 and 3 from time to time |
 | `lure_interval` | Seconds between lures |
 
+## 📋 Logs
+
+Each session is saved in `logs`, with the time and movement of every bite. When the bobber is barely recognised or missed, a picture is saved there too, up to 30 each time you start fishing. Pictures of missed bobbers show the whole game window, chat included. Nothing in that folder is uploaded to Git.
+
 ## 🧪 Tests
 
 ```bash

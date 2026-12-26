@@ -134,3 +134,4 @@ dmypy.json
 
 # Screenshots saved by the bot
 debug/
+logs/

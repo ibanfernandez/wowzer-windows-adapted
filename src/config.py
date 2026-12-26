@@ -6,6 +6,7 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_DIR / "config.json"
 DEBUG_DIR = PROJECT_DIR / "debug"
+LOGS_DIR = PROJECT_DIR / "logs"
 ASSETS_DIR = Path(__file__).resolve().parent / "fishing" / "assets"
 
 

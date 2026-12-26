@@ -43,8 +43,9 @@ def layout(header, log, width, height):
 class Panel:
     """While active, print() from any thread goes to the log area."""
 
-    def __init__(self, header):
+    def __init__(self, header, log_path=None):
         self.header = header  # function that returns the fixed lines
+        self.log_path = log_path  # the log is also saved here
         self.log = deque(maxlen=500)
         self.partial = ""
         self.lock = threading.RLock()
@@ -66,11 +67,23 @@ class Panel:
     def write(self, text):
         with self.lock:
             *lines, self.partial = (self.partial + text).split("\n")
-            for line in lines:
-                self.log.append(f"{time.strftime('%H:%M:%S')} {line}")
+            lines = [f"{time.strftime('%H:%M:%S')} {line}" for line in lines]
+            self.log.extend(lines)
             if lines:
+                self.save(lines)
                 self.draw()
         return len(text)
+
+    def save(self, lines):
+        if not self.log_path:
+            return
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, "a", encoding="utf-8") as file:
+                file.writelines(line + "\n" for line in lines)
+        except OSError as error:
+            self.log_path = None  # keep fishing without the file
+            self.log.append(f"The log file cannot be written: {error}")
 
     def flush(self):
         pass

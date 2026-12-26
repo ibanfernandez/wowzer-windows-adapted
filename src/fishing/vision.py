@@ -125,12 +125,17 @@ class ColorBite:
 
     def __init__(self, rule):
         self.rule = rule
+        self.hsv = (0, 0, 0)
 
     def update(self, image, center):
         x = min(image.shape[1] - 1, max(0, center[0] + COLOR_PIXEL_SHIFT[0]))
         y = min(image.shape[0] - 1, max(0, center[1] + COLOR_PIXEL_SHIFT[1]))
         pixel = image[y:y + 1, x:x + 1]
-        return is_bite_color(cv.cvtColor(pixel, cv.COLOR_BGR2HSV)[0, 0], self.rule)
+        self.hsv = cv.cvtColor(pixel, cv.COLOR_BGR2HSV)[0, 0]
+        return is_bite_color(self.hsv, self.rule)
+
+    def describe(self):
+        return "HSV {} {} {}".format(*self.hsv)
 
 
 class MotionBite:
@@ -146,7 +151,7 @@ class MotionBite:
         self.history = []
         self.baseline = None
         self.hits = 0
-        self.dip = self.drop = 0.0
+        self.dip = self.drop = self.max_dip = self.max_drop = 0.0
 
     def update(self, image, center):
         if self.patch is None:
@@ -165,7 +170,13 @@ class MotionBite:
         bite = self.dip >= self.dip_pixels or self.drop >= self.splash_drop
         # Two frames in a row, so that a single glint does not count
         self.hits = self.hits + 1 if bite else 0
+        self.max_dip = max(self.max_dip, self.dip)
+        self.max_drop = max(self.max_drop, self.drop)
         return self.hits >= 2
+
+    def describe(self):
+        return (f"sank {self.dip:.0f} px, changed {self.drop:.2f}; "
+                f"highest {self.max_dip:.0f} px, {self.max_drop:.2f}")
 
 
 def make_detector(zone, config):

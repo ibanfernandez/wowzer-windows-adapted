@@ -161,6 +161,12 @@ class Loop(unittest.TestCase):
         self.assertEqual((agent.casts, agent.bites), (1, 1))
         self.gui.press.assert_called_once_with("1")
 
+    def test_pictures_are_limited(self):
+        agent = self.agent(FakeScreen(spot("Tanaris spot.png")))
+        for _ in range(100):
+            agent.keep_picture("low", agent.screen.image)
+        self.assertEqual(self.save.call_count, agent.MAX_PICTURES)
+
     def test_timeout_does_not_click(self):
         agent = self.agent(FakeScreen(spot("Tanaris spot.png"), 10**9), fishing_timeout=1)
         self.assertTrue(agent.fish_once())
@@ -219,6 +225,14 @@ class Settings(unittest.TestCase):
         self.assertEqual(seen[0], "Ventormenta")
         self.assertEqual(set(seen), {"Ventormenta", *ZONES})
         self.assertEqual(app.zone, "Ventormenta")
+
+    def test_panel_saves_the_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "logs" / "a.log"
+            panel = ui.Panel(lambda: [], path)
+            panel.terminal = mock.Mock()
+            print("Picó", file=panel)
+            self.assertRegex(path.read_text(encoding="utf-8"), r"^\d\d:\d\d:\d\d Picó\n$")
 
     def test_panel_keeps_controls_visible(self):
         app = main.App("0")

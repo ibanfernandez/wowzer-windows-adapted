@@ -1,10 +1,11 @@
 import random
 import time
+from datetime import datetime
 
 import cv2 as cv
 import pyautogui
 
-from config import ASSETS_DIR, DEBUG_DIR
+from config import ASSETS_DIR, DEBUG_DIR, LOGS_DIR
 from fishing.vision import find_bobber, load_templates, make_detector
 from screen import foreground_title, function_key_pressed
 
@@ -24,6 +25,8 @@ class FishingAgent:
     WATCH_MARGIN = 45  # pixels captured around the bobber
     FRAME_TIME = 0.03
     FOCUS_WAIT = 20
+    LOW_MARGIN = 0.08  # above the threshold, still worth a picture
+    MAX_PICTURES = 30  # per session
 
     def __init__(self, config, screen, stop_event, zone):
         self.config = config
@@ -33,7 +36,8 @@ class FishingAgent:
         self.templates = load_templates(ASSETS_DIR)
         self.lure_time = None
         self.clams_time = time.monotonic()
-        self.casts = self.bites = 0
+        self.casts = self.bites = self.pictures = 0
+        self.detector = None
 
     def check(self, need_focus=True):
         if self.stop_event.is_set():
@@ -133,18 +137,22 @@ class FishingAgent:
 
         if self.watch(match.point, cast_time + self.config.fishing_timeout):
             self.bites += 1
-            print("Bite detected!")
+            print(f"Bite detected! After {time.monotonic() - cast_time:.1f} s ({self.detector.describe()})")
             self.pause(random.uniform(0.1, 0.8))
             pyautogui.rightClick()
         else:
-            print("No bite before the timeout.")
+            print(f"No bite before the timeout ({self.detector.describe()})")
         return True
 
     def find(self, attempts=10):
         best = None
         for _ in range(attempts):
-            match = find_bobber(self.screen.grab(), self.templates, self.config)
+            image = self.screen.grab()
+            match = find_bobber(image, self.templates, self.config)
             if match and match.found:
+                if match.score < self.config.match_threshold + self.LOW_MARGIN:
+                    x, y = match.point
+                    self.keep_picture("low", image[max(0, y - 80):y + 80, max(0, x - 80):x + 80])
                 print(f"Bobber found (score {match.score:.2f}, colour {match.contrast:.2f})")
                 return match
             if match and (best is None or match.score > best.score):
@@ -152,7 +160,14 @@ class FishingAgent:
             self.pause(0.1)
         if best:
             print(f"Bobber not found (best score {best.score:.2f}, colour {best.contrast:.2f})")
+            self.keep_picture("missed", image)
         return None
+
+    def keep_picture(self, reason, image):
+        """Save what was hard to recognise, to improve the template later."""
+        if self.pictures < self.MAX_PICTURES:
+            self.pictures += 1
+            save_image(LOGS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{reason}.png", image)
 
     def watch(self, point, end):
         x, y = point
@@ -160,7 +175,7 @@ class FishingAgent:
         box = (max(0, x - margin), max(0, y - margin),
                min(self.screen.width, x + margin), min(self.screen.height, y + margin))
         center = (x - box[0], y - box[1])
-        detector = make_detector(self.zone, self.config)
+        detector = self.detector = make_detector(self.zone, self.config)
         while time.monotonic() < end:
             start = time.monotonic()
             self.check()
