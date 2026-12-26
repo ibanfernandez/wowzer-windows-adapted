@@ -228,7 +228,10 @@ class Settings(unittest.TestCase):
         self.assertTrue(all(len(line) <= 79 for line in lines))
         self.assertTrue(any("[L] Lure" in line for line in lines[:6]))
         self.assertIn("word", lines[-1])
-        self.assertTrue(all(len(line) <= 79 for line in app.header()))
+        narrow = "\n".join(ui.layout(app.header(), log, 48, 24))
+        for item in ("[F] Start", "[P] Stop", "Stop from the game", "[L] Lure on/off", "[Z] Next zone",
+                     "[T] Test bobber", "[C] Calibrate", "[Q] Quit", "Lure: on"):
+            self.assertIn(item, narrow)
 
     def test_preset_changes_only_its_zone(self):
         config = Config(presets={"Ventormenta": {"dip_pixels": 3}})

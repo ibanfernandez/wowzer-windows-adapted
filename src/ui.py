@@ -15,10 +15,23 @@ def clock(seconds):
     return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
 
 
+def flow(line, width):
+    """Split a fixed line between its items, never inside one."""
+    separator = " | " if " | " in line else "   "
+    rows = [""]
+    for item in line.split(separator):
+        joined = rows[-1] + separator + item if rows[-1] else item
+        if len(joined) <= width or not rows[-1]:
+            rows[-1] = joined
+        else:
+            rows.append(item)
+    return rows
+
+
 def layout(header, log, width, height):
     """Return exactly height lines, with the newest log lines at the bottom."""
     rule = "-" * width
-    top = [line[:width] for line in [*header, rule]][:height]
+    top = [row[:width] for line in [*header, rule] for row in flow(line, width)][:height]
     room = height - len(top)
     body = []
     for line in log:
