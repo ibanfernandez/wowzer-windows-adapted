@@ -6,9 +6,9 @@ from threading import Event, Thread
 import cv2 as cv
 
 from config import ASSETS_DIR, DEBUG_DIR, LOGS_DIR, load_config
-from fishing.fishing_agent import FishingAgent, Stopped, save_image
+from fishing.fishing_agent import FishingAgent, FocusLost, Stopped, save_image
 from fishing.vision import ZONES, find_bobber, load_templates
-from screen import Screen
+from screen import HotKey, Screen
 from ui import Panel, clock
 
 
@@ -18,7 +18,8 @@ class App:
         self.version = version
         self.zone = config.zone
         self.lure = config.lure_enabled
-        self.stop_key = config.stop_key.upper()
+        self.hotkey_name = config.start_stop_key.upper()
+        self.hotkey = HotKey(config.start_stop_key)
         self.agent = None
         self.start_time = 0.0
         self.stop_event = Event()
@@ -34,18 +35,17 @@ class App:
             return
         config = load_config().for_zone(self.zone)  # read again, so edits apply without a restart
         config.lure_enabled = self.lure
-        self.stop_key = config.stop_key.upper()
         self.stop_event.clear()
-        self.agent = None
+        # The lure stays on the rod between sessions
+        lure_time = self.agent.lure_time if self.agent else None
         self.start_time = time.monotonic()
-        self.thread = Thread(target=self._fish, args=(config, self.zone), name="fishing", daemon=True)
+        self.thread = Thread(target=self._fish, args=(config, self.zone, lure_time), name="fishing", daemon=True)
         self.thread.start()
 
-    def _fish(self, config, zone):
+    def _fish(self, config, zone, lure_time):
         screen = Screen(config.window_title)
         try:
-            self.agent = FishingAgent(config, screen, self.stop_event, zone)
-            self.agent.set_lure(self.lure)
+            self.agent = FishingAgent(config, screen, self.stop_event, zone, lure_time)
             self.agent.run()
         except Exception as error:
             print(f"Fishing stopped by an error: {error!r}")
@@ -57,12 +57,17 @@ class App:
         if self.thread:
             self.thread.join(timeout=5)
 
+    def check_hotkey(self):
+        """Start or stop from any window."""
+        if self.hotkey.pressed():
+            self.handle("p" if self.fishing else "f")
+
     def capture_game(self, config):
         """Wait for the game window and return one image of it."""
         screen = Screen(config.window_title)
         try:
-            print("Cast your line by hand and leave the bobber in view.")
-            FishingAgent(config, screen, Event(), self.zone).wait_for_game()
+            print("Switch to the game, cast your line by hand and leave the bobber in view.")
+            FishingAgent(config, screen, Event(), self.zone).wait_for_game(timeout=20)
             print("Taking the screenshot in 6 seconds...")
             time.sleep(6)
             image = screen.grab()
@@ -119,7 +124,10 @@ class App:
 
     def header(self):
         agent = self.agent
-        state = "FISHING " + clock(time.monotonic() - self.start_time) if self.fishing else "STOPPED"
+        state = "STOPPED"
+        if self.fishing:
+            state = "PAUSED " if agent and agent.paused else "FISHING "
+            state += clock(time.monotonic() - self.start_time)
         lure = "on" if self.lure else "off"
         if self.lure and self.fishing and agent and agent.lure_time is not None:
             lure += ", next in " + clock(agent.lure_time + agent.config.lure_interval - time.monotonic())
@@ -127,7 +135,7 @@ class App:
             f"WOWZER {self.version} | {state} | Zone: {self.zone} | Lure: {lure}",
             f"Casts: {agent.casts if agent else 0} | Bites: {agent.bites if agent else 0}",
             "",
-            f"[F] Start   [P] Stop   [{self.stop_key}] Stop from the game   [L] Lure on/off",
+            f"[{self.hotkey_name}] Start/stop from any window   [F] Start   [P] Stop   [L] Lure on/off",
             "[Z] Next zone   [T] Test bobber   [C] Calibrate   [Q] Quit",
         ]
 
@@ -143,6 +151,8 @@ class App:
         elif command in actions:
             try:
                 actions[command]()
+            except FocusLost:
+                print("The game window lost focus. Try again.")
             except (Stopped, RuntimeError, ValueError, TypeError) as error:
                 print(error)
         return True
@@ -161,7 +171,7 @@ def run(version=""):
             with Panel(app.header, log_path) as panel:
                 print(f"This log is saved in {log_path}")
                 print("Ready. Press a key from the list above, without Enter.")
-                while app.handle(panel.read_key()):
+                while app.handle(panel.read_key(app.check_hotkey)):
                     panel.draw()
     except KeyboardInterrupt:
         app.stop()

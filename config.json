@@ -1,6 +1,6 @@
 {
   "window_title": "World of Warcraft",
-  "stop_key": "f10",
+  "start_stop_key": "f10",
   "cast_key": "1",
   "lure_enabled": true,
   "lure_key": "2",

@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Event
+from threading import Event, Timer
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +13,7 @@ import cv2 as cv
 import numpy as np
 
 import main
+import screen as screen_module
 import ui
 from config import Config, load_config
 from fishing import fishing_agent
@@ -143,7 +144,6 @@ class Loop(unittest.TestCase):
     def setUp(self):
         self.gui = mock.patch.object(fishing_agent, "pyautogui").start()
         self.gui.FailSafeException = RuntimeError
-        mock.patch.object(fishing_agent, "function_key_pressed", return_value=False).start()
         mock.patch.object(fishing_agent.random, "uniform", return_value=0).start()
         mock.patch.object(fishing_agent, "load_templates", return_value=original_templates()).start()
         mock.patch.object(FishingAgent, "FRAME_TIME", 0).start()
@@ -191,11 +191,44 @@ class Loop(unittest.TestCase):
             agent.use_items()
             self.assertEqual(self.gui.press.call_count, 2)
 
+    def test_pauses_without_focus_and_goes_on(self):
+        screen = FakeScreen(spot("Tanaris spot.png"))
+        agent = self.agent(screen)
+        focus = []
+
+        def lose_focus(key):
+            if agent.casts == 1:
+                screen.focused = False
+
+        def game_focused():
+            if not screen.focused:
+                focus.append(agent.paused)
+                screen.focused = len(focus) > 4  # the user comes back
+                return False
+            return True
+
+        self.gui.press.side_effect = lose_focus
+        self.gui.rightClick.side_effect = agent.stop_event.set
+        with mock.patch.object(screen, "game_focused", game_focused):
+            agent.run()
+        self.assertEqual((agent.casts, agent.bites), (2, 1))
+        self.assertTrue(focus[-1])
+        self.assertFalse(agent.paused)
+
+    def test_can_be_stopped_while_paused(self):
+        screen = FakeScreen(spot("Tanaris spot.png"))
+        screen.focused = False
+        agent = self.agent(screen)
+        Timer(0.3, agent.stop_event.set).start()
+        agent.run()
+        self.assertEqual(agent.casts, 0)
+        self.gui.press.assert_not_called()
+
     def test_no_input_without_focus(self):
         screen = FakeScreen(spot("Tanaris spot.png"))
         agent = self.agent(screen)
         screen.focused = False
-        with self.assertRaises(fishing_agent.Stopped):
+        with self.assertRaises(fishing_agent.FocusLost):
             agent.press("1")
         self.gui.press.assert_not_called()
 
@@ -226,6 +259,25 @@ class Settings(unittest.TestCase):
         self.assertEqual(set(seen), {"Ventormenta", *ZONES})
         self.assertEqual(app.zone, "Ventormenta")
 
+    def test_hotkey_fires_once_per_press(self):
+        with mock.patch.object(screen_module, "user32") as user32:
+            user32.GetAsyncKeyState.return_value = 0
+            key = screen_module.HotKey("f10")
+            states = [0, -32767, -32768, -32768, 0, 1, 0]
+            user32.GetAsyncKeyState.side_effect = states
+            self.assertEqual([key.pressed() for _ in states],
+                             [False, True, False, False, False, True, False])
+
+    def test_hotkey_starts_and_stops(self):
+        app = main.App()
+        with mock.patch.object(app.hotkey, "pressed", return_value=True), \
+                mock.patch.object(app, "start") as start, mock.patch.object(app, "stop") as stop:
+            app.check_hotkey()
+            start.assert_called_once()
+            with mock.patch.object(main.App, "fishing", True):
+                app.check_hotkey()
+            stop.assert_called_once()
+
     def test_panel_saves_the_log(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "logs" / "a.log"
@@ -243,7 +295,7 @@ class Settings(unittest.TestCase):
         self.assertTrue(any("[L] Lure" in line for line in lines[:6]))
         self.assertIn("word", lines[-1])
         narrow = "\n".join(ui.layout(app.header(), log, 48, 24))
-        for item in ("[F] Start", "[P] Stop", "Stop from the game", "[L] Lure on/off", "[Z] Next zone",
+        for item in ("[F] Start", "[P] Stop", "[F10] Start/stop from any window", "[L] Lure on/off", "[Z] Next zone",
                      "[T] Test bobber", "[C] Calibrate", "[Q] Quit", "Lure: on"):
             self.assertIn(item, narrow)
 

@@ -48,6 +48,7 @@ class Panel:
         self.log_path = log_path  # the log is also saved here
         self.log = deque(maxlen=500)
         self.partial = ""
+        self.drawn = None
         self.lock = threading.RLock()
         self.terminal = None
 
@@ -93,13 +94,20 @@ class Panel:
             width, height = shutil.get_terminal_size()
             # The last column stays empty so that no line wraps by itself
             lines = layout(self.header(), self.log, max(20, width - 1), height)
+            if lines == self.drawn:
+                return
+            self.drawn = lines
             self.terminal.write("\x1b[H" + "\n".join(line + "\x1b[K" for line in lines))
             self.terminal.flush()
 
-    def read_key(self, timeout=0.5):
-        """Return the pressed key in lower case, or "" after the timeout."""
+    def read_key(self, poll, timeout=0.5):
+        """Return the pressed key in lower case, or "" after the timeout.
+
+        poll is called all the time while waiting.
+        """
         end = time.monotonic() + timeout
         while time.monotonic() < end:
+            poll()
             if msvcrt.kbhit():
                 key = msvcrt.getwch()
                 if key in ("\x00", "\xe0"):  # arrows and function keys

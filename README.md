@@ -9,7 +9,7 @@ This version is being adapted to World of Warcraft: Forever and has only had a *
 
 - Calibration command, to teach the bot how the bobber looks in your game
 - `Auto` zone, which follows the movement of the bobber instead of fixed colours
-- Fishing can be stopped with `F10`, and stops by itself if the game loses focus
+- `F10` starts and stops fishing from any window. If you leave the game it pauses, and goes on when you come back
 - It gives up after 10 casts in a row without finding the bobber
 - Dustwallow and Feralas detect bites again
 - The terminal keeps the status and the controls on top, with the log below. Keys work without Enter
@@ -33,7 +33,7 @@ wowzer.bat
 3. Point the camera at the water, with the bobber landing in the upper middle of the screen
 4. `T`: test. Cast by hand. It must say `FOUND`, and `debug/test.png` shows where it would click
 5. `C`: only if the test fails, calibrate by drawing a tight box around the bobber, and test again
-6. `F`: start fishing, and switch to the game
+6. `F10` in the game, or `F` in the terminal: start fishing
 
 Other commands: `P` stop, `L` lure on or off, `Z` next zone, `Q` quit. Moving the mouse to a corner of the main screen also stops the bot.
 
@@ -53,6 +53,7 @@ Calibrate again if the light changes a lot. All calibrations are used together, 
 | Setting | Meaning |
 | --- | --- |
 | `window_title` | Text in the title of the game window |
+| `start_stop_key` | Key from `f1` to `f12` that starts and stops fishing. Restart the bot after changing it |
 | `match_threshold` | Lower it if the bobber is not found, raise it if it clicks elsewhere |
 | `min_color_contrast` | Rejects waves that look like the bobber. Lower it to 0.08 in fog or haze |
 | `search_region` | Part of the window to search: left, top, right, bottom, from 0 to 1 |

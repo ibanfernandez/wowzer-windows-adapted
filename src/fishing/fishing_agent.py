@@ -7,11 +7,15 @@ import pyautogui
 
 from config import ASSETS_DIR, DEBUG_DIR, LOGS_DIR
 from fishing.vision import find_bobber, load_templates, make_detector
-from screen import foreground_title, function_key_pressed
+from screen import foreground_title
 
 
 class Stopped(Exception):
     """Ends the fishing loop. The message is shown to the user."""
+
+
+class FocusLost(Exception):
+    """Another window is in front, so keys and clicks would go there."""
 
 
 def save_image(path, image):
@@ -28,13 +32,14 @@ class FishingAgent:
     LOW_MARGIN = 0.08  # above the threshold, still worth a picture
     MAX_PICTURES = 30  # per session
 
-    def __init__(self, config, screen, stop_event, zone):
+    def __init__(self, config, screen, stop_event, zone, lure_time=None):
         self.config = config
         self.screen = screen
         self.stop_event = stop_event
         self.zone = zone
         self.templates = load_templates(ASSETS_DIR)
-        self.lure_time = None
+        self.lure_time = lure_time  # when the last lure was used
+        self.paused = False
         self.clams_time = time.monotonic()
         self.casts = self.bites = self.pictures = 0
         self.detector = None
@@ -42,10 +47,8 @@ class FishingAgent:
     def check(self, need_focus=True):
         if self.stop_event.is_set():
             raise Stopped("Stopped.")
-        if function_key_pressed(self.config.stop_key):
-            raise Stopped(f"Stopped with {self.config.stop_key.upper()}.")
         if need_focus and not self.screen.game_focused():
-            raise Stopped("Stopped: the game window lost focus.")
+            raise FocusLost
 
     def pause(self, seconds, need_focus=True):
         end = time.monotonic() + seconds
@@ -56,38 +59,49 @@ class FishingAgent:
                 return
             time.sleep(min(left, 0.05))
 
-    def wait_for_game(self):
-        function_key_pressed(self.config.stop_key)  # forget earlier presses
-        if not self.screen.window_title:
-            self.pause(3)
-        else:
-            print(f"Switch to the game window ({self.FOCUS_WAIT} seconds)...")
-            end = time.monotonic() + self.FOCUS_WAIT
-            while not self.screen.game_focused():
-                if time.monotonic() > end:
-                    raise Stopped(
-                        f'No window titled "{self.screen.window_title}" got focus. The active one is '
-                        f'"{foreground_title()}". If that is the game, set window_title in config.json.')
-                self.pause(0.1, need_focus=False)
-            self.pause(1)
+    def wait_for_game(self, timeout=None):
+        """Wait until the game is in front. Without a timeout, wait forever."""
+        self.paused = True
+        start = time.monotonic()
+        hint = False
+        while not self.screen.game_focused():
+            waited = time.monotonic() - start
+            if timeout and waited > timeout:
+                raise Stopped("The game window did not come to the front. " + self.title_help())
+            if not hint and waited > self.FOCUS_WAIT:
+                hint = True
+                print(self.title_help())
+            self.pause(0.1, need_focus=False)
+        self.pause(1)
         self.screen.locate()
+        self.paused = False
+
+    def title_help(self):
+        return (f'Looking for a window titled "{self.screen.window_title}". The active one is '
+                f'"{foreground_title()}". If that is the game, set window_title in config.json.')
 
     def run(self):
         """Fish until something stops the loop. Blocks the calling thread."""
+        failed = 0
         try:
-            self.wait_for_game()
-            print(f"Fishing in zone {self.zone}. Press {self.config.stop_key.upper()} to stop.")
-            failed = 0
             while True:
-                self.use_items()
-                if self.fish_once():
-                    failed = 0
-                    continue
-                failed += 1
-                if failed >= self.config.max_failed_casts:
-                    path = save_image(DEBUG_DIR / "bobber_not_found.png", self.screen.grab())
-                    raise Stopped(f"Stopped: bobber not found in {failed} casts in a row. "
-                                  f"Calibrate with C. Screenshot: {path}")
+                try:
+                    if not self.screen.game_focused():
+                        print("Waiting for the game window. Fishing goes on when you switch to it.")
+                    self.wait_for_game()
+                    print(f"Fishing in zone {self.zone}.")
+                    while True:
+                        self.use_items()
+                        if self.fish_once():
+                            failed = 0
+                            continue
+                        failed += 1
+                        if failed >= self.config.max_failed_casts:
+                            path = save_image(DEBUG_DIR / "bobber_not_found.png", self.screen.grab())
+                            raise Stopped(f"Stopped: bobber not found in {failed} casts in a row. "
+                                          f"Calibrate with C. Screenshot: {path}")
+                except FocusLost:
+                    self.paused = True
         except Stopped as reason:
             print(reason)
         except pyautogui.FailSafeException:

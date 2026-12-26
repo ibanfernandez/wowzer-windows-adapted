@@ -15,7 +15,7 @@ class Config:
     # Text the game window title must contain. "" disables the check and
     # uses the whole primary monitor.
     window_title: str = "World of Warcraft"
-    stop_key: str = "f10"  # f1 to f12, works while the game has focus
+    start_stop_key: str = "f10"  # f1 to f12, works from any window
     cast_key: str = "1"
     lure_enabled: bool = False
     lure_key: str = "2"
@@ -58,6 +58,6 @@ def load_config(path=CONFIG_PATH):
     left, top, right, bottom = config.search_region
     if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
         raise ValueError("search_region must be [left, top, right, bottom] between 0 and 1")
-    if config.stop_key.lower() not in {f"f{n}" for n in range(1, 13)}:
-        raise ValueError("stop_key must be a key from f1 to f12")
+    if config.start_stop_key.lower() not in {f"f{n}" for n in range(1, 13)}:
+        raise ValueError("start_stop_key must be a key from f1 to f12")
     return config

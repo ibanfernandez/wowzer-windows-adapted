@@ -20,9 +20,21 @@ def foreground_title():
     return buffer.value
 
 
-def function_key_pressed(name):
-    """True if the key (f1 to f12) is down or was pressed since the last call."""
-    return user32.GetAsyncKeyState(0x70 + int(name[1:]) - 1) != 0
+class HotKey:
+    """A key from f1 to f12 that works whatever window has focus."""
+
+    def __init__(self, name):
+        self.code = 0x70 + int(name[1:]) - 1
+        self.down = False
+        self.pressed()  # forget earlier presses
+
+    def pressed(self):
+        """True once per press, even if the key is held down."""
+        state = user32.GetAsyncKeyState(self.code)
+        down = bool(state & 0x8000)
+        hit = (down or bool(state & 1)) and not self.down
+        self.down = down
+        return hit
 
 
 class Screen:
