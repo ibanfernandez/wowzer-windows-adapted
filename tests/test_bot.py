@@ -13,6 +13,7 @@ import cv2 as cv
 import numpy as np
 
 import main
+import ui
 from config import Config, load_config
 from fishing import fishing_agent
 from fishing.fishing_agent import FishingAgent
@@ -173,6 +174,17 @@ class Loop(unittest.TestCase):
         self.save.assert_called_once()
         self.gui.rightClick.assert_not_called()
 
+    def test_lure_is_applied_and_renewed(self):
+        agent = self.agent(FakeScreen(spot("Tanaris spot.png")), lure_enabled=True)
+        with mock.patch.object(agent, "pause"), mock.patch.object(fishing_agent.time, "monotonic") as now:
+            for now.return_value in (1000, 1300, 1604, 1606):
+                agent.use_items()
+            self.assertEqual(self.gui.press.call_args_list, [mock.call("2")] * 2)
+            agent.set_lure(False)
+            now.return_value = 9000
+            agent.use_items()
+            self.assertEqual(self.gui.press.call_count, 2)
+
     def test_no_input_without_focus(self):
         screen = FakeScreen(spot("Tanaris spot.png"))
         agent = self.agent(screen)
@@ -184,7 +196,11 @@ class Loop(unittest.TestCase):
 
 class Settings(unittest.TestCase):
     def test_project_config_is_valid(self):
-        self.assertFalse(load_config().lure_enabled)
+        config = load_config().for_zone("Ventormenta")
+        self.assertTrue(config.lure_enabled)
+        match = find_bobber(spot("Forever spot.png"), load_templates(ASSETS), config)
+        self.assertTrue(match.found)
+        self.assertTrue(350 < match.point[0] < 384 and 150 < match.point[1] < 212, match.point)
 
     def test_unknown_setting_is_reported(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -193,14 +209,26 @@ class Settings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cast"):
                 load_config(path)
 
-    def test_bad_zone_is_rejected(self):
+    def test_zone_key_goes_through_all_zones(self):
         app = main.App()
+        seen = []
+        with mock.patch("builtins.print"):
+            for _ in range(len(ZONES) + 1):
+                seen.append(app.zone)
+                app.handle("z")
+        self.assertEqual(seen[0], "Ventormenta")
+        self.assertEqual(set(seen), {"Ventormenta", *ZONES})
         self.assertEqual(app.zone, "Ventormenta")
-        with mock.patch("builtins.input", side_effect=["Azsara", "stormwind"]), mock.patch("builtins.print"):
-            app.choose_zone()
-            self.assertEqual(app.zone, "Ventormenta")
-            app.choose_zone()
-            self.assertEqual(app.zone, "Stormwind")
+
+    def test_panel_keeps_controls_visible(self):
+        app = main.App("0")
+        log = [f"line {n}" for n in range(100)] + ["word " * 60]
+        lines = ui.layout(app.header(), log, 79, 24)
+        self.assertEqual(len(lines), 24)
+        self.assertTrue(all(len(line) <= 79 for line in lines))
+        self.assertTrue(any("[L] Lure" in line for line in lines[:6]))
+        self.assertIn("word", lines[-1])
+        self.assertTrue(all(len(line) <= 79 for line in app.header()))
 
     def test_preset_changes_only_its_zone(self):
         config = Config(presets={"Ventormenta": {"dip_pixels": 3}})

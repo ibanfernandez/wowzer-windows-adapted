@@ -3,7 +3,7 @@ import main
 
 
 APP_NAME = 'wowzer'
-APP_VERSION = '0.1.0'
+APP_VERSION = '0.2.0'
 AUTHOR = 'IBAN FERNÁNDEZ'
 ORIGINAL_AUTHOR = 'FRANK PERENY'
 COPYRIGHT_YEAR = '2025'
@@ -33,7 +33,7 @@ def run():
     header += "* If not, see <https://www.gnu.org/licenses/>.\n"
     header += "******************************************************************************************\n"
     print(header_art, header)
-    main.run()
+    main.run(APP_VERSION)
 
 
 if __name__ == "__main__":

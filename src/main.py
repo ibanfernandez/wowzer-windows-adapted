@@ -1,3 +1,4 @@
+import sys
 import time
 from datetime import datetime
 from threading import Event, Thread
@@ -6,13 +7,20 @@ import cv2 as cv
 
 from config import ASSETS_DIR, DEBUG_DIR, load_config
 from fishing.fishing_agent import FishingAgent, Stopped, save_image
-from fishing.vision import AUTO, ZONES, find_bobber, load_templates
+from fishing.vision import ZONES, find_bobber, load_templates
 from screen import Screen
+from ui import Panel, clock
 
 
 class App:
-    def __init__(self):
-        self.zone = load_config().zone
+    def __init__(self, version=""):
+        config = load_config()
+        self.version = version
+        self.zone = config.zone
+        self.lure = config.lure_enabled
+        self.stop_key = config.stop_key.upper()
+        self.agent = None
+        self.start_time = 0.0
         self.stop_event = Event()
         self.thread = None
 
@@ -25,14 +33,20 @@ class App:
             print("Already fishing.")
             return
         config = load_config().for_zone(self.zone)  # read again, so edits apply without a restart
+        config.lure_enabled = self.lure
+        self.stop_key = config.stop_key.upper()
         self.stop_event.clear()
+        self.agent = None
+        self.start_time = time.monotonic()
         self.thread = Thread(target=self._fish, args=(config, self.zone), name="fishing", daemon=True)
         self.thread.start()
 
     def _fish(self, config, zone):
         screen = Screen(config.window_title)
         try:
-            FishingAgent(config, screen, self.stop_event, zone).run()
+            self.agent = FishingAgent(config, screen, self.stop_event, zone)
+            self.agent.set_lure(self.lure)
+            self.agent.run()
         except Exception as error:
             print(f"Fishing stopped by an error: {error!r}")
         finally:
@@ -82,7 +96,7 @@ class App:
         cv.namedWindow(title, cv.WINDOW_NORMAL)
         cv.resizeWindow(title, 1600, 900)
         cv.setWindowProperty(title, cv.WND_PROP_TOPMOST, 1)
-        x, y, width, height = cv.selectROI(title, image, showCrosshair=False)
+        x, y, width, height = cv.selectROI(title, image, showCrosshair=False, printNotice=False)
         cv.destroyAllWindows()
         if width < 8 or height < 8:
             print("Calibration cancelled: the box is empty or smaller than 8x8 pixels.")
@@ -91,50 +105,62 @@ class App:
         path = save_image(ASSETS_DIR / name, image[y:y + height, x:x + width])
         print(f"Saved {path}. Check it with T. Delete the file to undo.")
 
-    def choose_zone(self):
+    def next_zone(self):
         zones = list(dict.fromkeys([*load_config().presets, *ZONES]))
-        print(f"Current zone: {self.zone}. Enter zone name ({AUTO} works in any zone): " + ", ".join(zones))
-        typed = input().strip().lower()
-        name = next((zone for zone in zones if zone.lower() == typed), None)
-        if name is None:
-            print(f"Unknown zone. Still using {self.zone}.")
-            return
-        self.zone = name
-        print(f"Zone {name} set." + (" It applies the next time you start." if self.fishing else ""))
+        position = zones.index(self.zone) if self.zone in zones else -1
+        self.zone = zones[(position + 1) % len(zones)]
+        print(f"Zone {self.zone}." + (" It applies the next time you start." if self.fishing else ""))
 
+    def toggle_lure(self):
+        self.lure = not self.lure
+        if self.agent:
+            self.agent.set_lure(self.lure)
+        print("Lure on: it goes on the rod before the next cast." if self.lure else "Lure off.")
 
-def print_menu():
-    print("Enter a command:")
-    print("\tC\tCalibrate: save how the bobber looks in your game.")
-    print("\tT\tTest: check that the bobber is found, without clicking.")
-    print("\tF\tStart fishing.")
-    print("\tP\tStop fishing.")
-    print("\tZ\tSet zone.")
-    print("\tQ\tQuit wowzer.")
+    def header(self):
+        agent = self.agent
+        state = "FISHING " + clock(time.monotonic() - self.start_time) if self.fishing else "STOPPED"
+        lure = "on" if self.lure else "off"
+        if self.lure and self.fishing and agent and agent.lure_time is not None:
+            lure += ", next in " + clock(agent.lure_time + agent.config.lure_interval - time.monotonic())
+        return [
+            f"WOWZER {self.version} | {state} | Zone: {self.zone} | Lure: {lure}",
+            f"Casts: {agent.casts if agent else 0} | Bites: {agent.bites if agent else 0}",
+            "",
+            f"[F] Start   [P] Stop   [{self.stop_key}] Stop from the game   [L] Lure on/off",
+            "[Z] Next zone   [T] Test bobber   [C] Calibrate   [Q] Quit",
+        ]
 
-
-def run():
-    app = App()
-    print(f"Zone: {app.zone}")
-    print_menu()
-    while True:
-        try:
-            command = input().strip().lower()
-        except EOFError:
-            command = "q"
+    def handle(self, command):
+        """Run one command. Returns False to quit."""
+        actions = {"c": self.calibrate, "t": self.test, "f": self.start,
+                   "p": self.stop, "z": self.next_zone, "l": self.toggle_lure}
         if command == "q":
-            app.stop()
-            print("Done.")
-            return
-        if command in ("c", "t") and app.fishing:
+            self.stop()
+            return False
+        if command in ("c", "t") and self.fishing:
             print("Stop fishing first with P.")
-            continue
-        actions = {"c": app.calibrate, "t": app.test, "f": app.start, "p": app.stop, "z": app.choose_zone}
-        if command not in actions:
-            print("Invalid entry.")
-            print_menu()
-            continue
-        try:
-            actions[command]()
-        except (Stopped, RuntimeError, ValueError, TypeError) as error:
-            print(error)
+        elif command in actions:
+            try:
+                actions[command]()
+            except (Stopped, RuntimeError, ValueError, TypeError) as error:
+                print(error)
+        return True
+
+
+def run(version=""):
+    app = App(version)
+    try:
+        if not sys.stdin.isatty():
+            print("\n".join(app.header()))
+            for line in sys.stdin:
+                if not app.handle(line.strip().lower()):
+                    break
+        else:
+            with Panel(app.header) as panel:
+                print("Ready. Press a key from the list above, without Enter.")
+                while app.handle(panel.read_key()):
+                    panel.draw()
+    except KeyboardInterrupt:
+        app.stop()
+    print("Done.")

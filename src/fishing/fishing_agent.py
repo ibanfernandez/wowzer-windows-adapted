@@ -91,6 +91,11 @@ class FishingAgent:
         finally:
             print(f"Casts: {self.casts}. Bites detected: {self.bites}.")
 
+    def set_lure(self, enabled):
+        """Can be called while fishing. Turning it on applies a lure at once."""
+        self.config.lure_enabled = enabled
+        self.lure_time = None
+
     def use_items(self):
         config = self.config
         now = time.monotonic()
@@ -101,7 +106,7 @@ class FishingAgent:
                 self.press(config.clams_key)
                 self.pause(random.uniform(0.2, 0.35))
         if config.lure_enabled and (self.lure_time is None or now - self.lure_time >= config.lure_interval):
-            print("Using lure...")
+            print("Putting the lure on the rod...")
             self.press(config.lure_key)
             self.lure_time = now
             self.pause(5.5)

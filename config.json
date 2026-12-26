@@ -2,7 +2,7 @@
   "window_title": "World of Warcraft",
   "stop_key": "f10",
   "cast_key": "1",
-  "lure_enabled": false,
+  "lure_enabled": true,
   "lure_key": "2",
   "lure_interval": 605,
   "clams_enabled": false,
@@ -19,6 +19,7 @@
   "zone": "Ventormenta",
   "presets": {
     "Ventormenta": {
+      "match_threshold": 0.66,
       "min_color_contrast": 0.15,
       "dip_pixels": 5,
       "splash_drop": 0.35
