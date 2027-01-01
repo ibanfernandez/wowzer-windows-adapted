@@ -39,6 +39,14 @@ class Config:
     # Settings that change in a zone: {"Zone": {"dip_pixels": 4}}. A preset with
     # a new name detects bites like Auto.
     presets: dict = field(default_factory=dict)
+    # How human the input looks
+    human_profile: str = "balanced"  # subtle, balanced or cautious
+    break_enabled: bool = True
+    break_after: tuple = (1500, 4200)  # seconds fishing between breaks
+    break_duration: tuple = (120, 600)  # seconds each break lasts
+    micro_pause_chance: float = 0.12  # chance of a longer pause between casts
+    lapse_chance: float = 0.02  # chance of a slow reaction after a bite
+    lure_jitter: float = 0.12  # drift of the lure and clams intervals
 
     def for_zone(self, zone):
         return replace(self, **self.presets.get(zone, {}))
@@ -60,4 +68,15 @@ def load_config(path=CONFIG_PATH):
         raise ValueError("search_region must be [left, top, right, bottom] between 0 and 1")
     if config.start_stop_key.lower() not in {f"f{n}" for n in range(1, 13)}:
         raise ValueError("start_stop_key must be a key from f1 to f12")
+    if config.human_profile not in ("subtle", "balanced", "cautious"):
+        raise ValueError("human_profile must be subtle, balanced or cautious")
+    for name in ("break_after", "break_duration"):
+        low, high = getattr(config, name)
+        if not 0 < low < high:
+            raise ValueError(f"{name} must be [min, max] with 0 < min < max")
+    for name in ("micro_pause_chance", "lapse_chance"):
+        if not 0 <= getattr(config, name) <= 1:
+            raise ValueError(f"{name} must be between 0 and 1")
+    if config.lure_jitter < 0:
+        raise ValueError("lure_jitter cannot be negative")
     return config

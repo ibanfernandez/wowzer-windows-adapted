@@ -73,5 +73,10 @@ class Screen:
                                "width": x2 - x1, "height": y2 - y1})
         return np.ascontiguousarray(np.asarray(shot)[:, :, :3])
 
+    def place_cursor(self, point):
+        """Put the cursor exactly there. Pointer acceleration does not apply."""
+        if not user32.SetCursorPos(*self.to_desktop(point)):
+            raise RuntimeError("Windows did not let the bot move the cursor")
+
     def to_desktop(self, point):
         return self.left + point[0], self.top + point[1]

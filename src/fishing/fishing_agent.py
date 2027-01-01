@@ -1,12 +1,11 @@
-import random
 import time
 from datetime import datetime
 
 import cv2 as cv
-import pyautogui
 
 from config import ASSETS_DIR, DEBUG_DIR, LOGS_DIR
 from fishing.vision import find_bobber, load_templates, make_detector
+from human import FailSafeError, Humanizer
 from screen import foreground_title
 
 
@@ -32,15 +31,21 @@ class FishingAgent:
     LOW_MARGIN = 0.08  # above the threshold, still worth a picture
     MAX_PICTURES = 30  # per session
 
-    def __init__(self, config, screen, stop_event, zone, lure_time=None):
+    def __init__(self, config, screen, stop_event, zone, lure_time=None, human=None):
         self.config = config
         self.screen = screen
         self.stop_event = stop_event
         self.zone = zone
         self.templates = load_templates(ASSETS_DIR)
+        self.human = human or Humanizer(config)
+        self.human.wait = self.pause
         self.lure_time = lure_time  # when the last lure was used
+        self.next_lure_time = None
+        if lure_time is not None:
+            self.next_lure_time = lure_time + self.human.interval(config.lure_interval)
+        self.next_clams_time = time.monotonic() + self.human.interval(config.clams_interval)
+        self.next_break = None
         self.paused = False
-        self.clams_time = time.monotonic()
         self.casts = self.bites = self.pictures = 0
         self.detector = None
 
@@ -90,7 +95,9 @@ class FishingAgent:
                         print("Waiting for the game window. Fishing goes on when you switch to it.")
                     self.wait_for_game()
                     print(f"Fishing in zone {self.zone}.")
+                    self.schedule_break()
                     while True:
+                        self.maybe_break()
                         self.use_items()
                         if self.fish_once():
                             failed = 0
@@ -104,7 +111,7 @@ class FishingAgent:
                     self.paused = True
         except Stopped as reason:
             print(reason)
-        except pyautogui.FailSafeException:
+        except FailSafeError:
             print("Stopped: the mouse is in a corner of the screen.")
         finally:
             print(f"Casts: {self.casts}. Bites detected: {self.bites}.")
@@ -113,47 +120,70 @@ class FishingAgent:
         """Can be called while fishing. Turning it on applies a lure at once."""
         self.config.lure_enabled = enabled
         self.lure_time = None
+        self.next_lure_time = None
+
+    def schedule_break(self):
+        if not self.config.break_enabled:
+            self.next_break = None
+            return
+        delay, _ = self.human.break_schedule()
+        self.next_break = time.monotonic() + delay
+
+    def maybe_break(self):
+        if self.next_break is None or time.monotonic() < self.next_break:
+            return
+        delay, duration = self.human.break_schedule()
+        print(f"Taking a break for {duration:.0f} s")
+        self.pause(duration)
+        self.next_break = time.monotonic() + delay
 
     def use_items(self):
         config = self.config
         now = time.monotonic()
-        if config.clams_enabled and now - self.clams_time >= config.clams_interval:
+        if config.clams_enabled and now >= self.next_clams_time:
             print("Opening clams...")
-            self.clams_time = now
-            for _ in range(20):
+            for _ in range(self.human.clams_count()):
                 self.press(config.clams_key)
-                self.pause(random.uniform(0.2, 0.35))
-        if config.lure_enabled and (self.lure_time is None or now - self.lure_time >= config.lure_interval):
+                self.pause(self.human.clams_pause())
+            self.next_clams_time = now + self.human.interval(config.clams_interval)
+        if config.lure_enabled and (self.next_lure_time is None or now >= self.next_lure_time):
+            # Wait a little so pressing the lure does not overlap looting a fish
+            self.pause(self.human.lure_delay())
+            if not config.lure_enabled:
+                return
+            now = time.monotonic()
             print("Putting the lure on the rod...")
             self.press(config.lure_key)
+            self.pause(self.human.lure_settle())
             self.lure_time = now
-            self.pause(5.5)
+            self.next_lure_time = now + self.human.interval(config.lure_interval)
 
     def press(self, key):
         self.check()
-        pyautogui.press(key)
+        self.human.press(key)
 
     def fish_once(self):
         """One cast. Returns False only if the bobber was not found."""
-        self.pause(random.uniform(1, 2))
+        self.pause(self.human.idle_before_cast())
         self.casts += 1
         print(f"Cast {self.casts}")
         self.press(self.config.cast_key)
         cast_time = time.monotonic()
-        self.pause(random.uniform(1.5, 3))
+        self.pause(self.human.idle_after_cast())
 
         match = self.find()
         if match is None:
             return False
         self.check()
-        pyautogui.moveTo(*self.screen.to_desktop(match.point), 0.45, pyautogui.easeOutQuad)
-        self.pause(0.3)  # let the mouse-over highlight settle
+        target = self.human.jitter_point(match.aim, match.box)
+        self.human.move_to(*self.screen.to_desktop(target))
+        self.pause(self.human.hover())  # let the mouse-over highlight settle
 
         if self.watch(match.point, cast_time + self.config.fishing_timeout):
             self.bites += 1
             print(f"Bite detected! After {time.monotonic() - cast_time:.1f} s ({self.detector.describe()})")
-            self.pause(random.uniform(0.1, 0.8))
-            pyautogui.rightClick()
+            self.pause(self.human.reaction())
+            self.human.click("right")
         else:
             print(f"No bite before the timeout ({self.detector.describe()})")
         return True

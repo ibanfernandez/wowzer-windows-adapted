@@ -13,8 +13,10 @@ This version is being adapted to World of Warcraft: Forever and has only had a *
 - It gives up after 10 casts in a row without finding the bobber
 - Dustwallow and Feralas detect bites again
 - The terminal keeps the status and the controls on top, with the log below. Keys work without Enter
-- The lure in slot 2 is renewed every 10 minutes. `L` turns it on and off
+- The lure in slot 2 is renewed about every 10 minutes, with some drift. `L` turns it on and off
 - Clams are off by default. Turn them on in `config.json`
+- Human-like input: the mouse moves along curved paths at a speed that depends on the distance, clicks and keys have a variable hold time, and reactions and pauses vary. It takes short and long breaks on its own
+- The curved mouse path is sent with absolute `SendInput` positions, so Windows pointer acceleration does not distort it and the cursor lands smoothly on the cork without a final jump. PyAutoGUI is no longer needed
 
 ## 🚀 Usage
 
@@ -62,7 +64,14 @@ Calibrate again if the light changes a lot. All calibrations are used together, 
 | `zone` | Zone selected at start |
 | `presets` | Settings that change in one zone. `Ventormenta` is the one for Stormwind in Forever; `Stormwind` has the Classic colours |
 | `lure_enabled`, `clams_enabled` | Press keys 2 and 3 from time to time |
-| `lure_interval` | Seconds between lures |
+| `lure_interval` | Seconds between lures, before the random drift |
+| `human_profile` | `subtle` (faster, tidier), `balanced` or `cautious` (slower, shakier) |
+| `break_enabled` | Take breaks every so often. While on a break it does not fish |
+| `break_after` | `[min, max]` seconds fishing before a break |
+| `break_duration` | `[min, max]` seconds each break lasts |
+| `micro_pause_chance` | Chance (0 to 1) of a longer pause between two casts |
+| `lapse_chance` | Chance (0 to 1) of reacting slowly after a bite |
+| `lure_jitter` | How much the lure and clams intervals drift (0 = exact) |
 
 ## 📋 Logs
 

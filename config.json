@@ -17,6 +17,13 @@
   "dip_pixels": 5,
   "splash_drop": 0.35,
   "zone": "Ventormenta",
+  "human_profile": "balanced",
+  "break_enabled": true,
+  "break_after": [1500, 4200],
+  "break_duration": [120, 600],
+  "micro_pause_chance": 0.12,
+  "lapse_chance": 0.02,
+  "lure_jitter": 0.12,
   "presets": {
     "Ventormenta": {
       "match_threshold": 0.66,

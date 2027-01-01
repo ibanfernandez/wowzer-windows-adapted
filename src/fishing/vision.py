@@ -11,6 +11,10 @@ ORIGINAL_CLICK_OFFSET = (24, 25)
 # cork, so colour zones keep looking there.
 COLOR_PIXEL_SHIFT = (8, -20)
 
+# From the followed point to the middle of the cork, for templates that only
+# cover the feathers and the ring.
+AIM_SHIFTS = {"calibrated_ventormenta.png": (3, 12)}
+
 # A bite is any of these conditions on the HSV pixel at the bobber.
 # "Auto" follows the movement of the bobber instead, so it fits any zone.
 AUTO = "Auto"
@@ -40,6 +44,7 @@ class Match:
     name: str
     contrast: float
     found: bool
+    aim: tuple  # where to click; point is what the bite detector follows
 
 
 def load_templates(assets_dir):
@@ -110,7 +115,10 @@ def find_bobber(image, templates, config):
                 x, y = x + x1, y + y1
                 point = (min(width - 1, x + round(template.click_offset[0] * scale)),
                          min(height - 1, y + round(template.click_offset[1] * scale)))
-                best = Match(score, point, (x, y, x + tw, y + th), template.name, contrast, found)
+                shift = AIM_SHIFTS.get(template.name, (0, 0))
+                aim = (min(width - 1, point[0] + round(shift[0] * scale)),
+                       min(height - 1, point[1] + round(shift[1] * scale)))
+                best = Match(score, point, (x, y, x + tw, y + th), template.name, contrast, found, aim)
     return best
 
 

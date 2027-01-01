@@ -86,7 +86,7 @@ class App:
             raise Stopped("The search region is smaller than the template.")
         color = (0, 255, 0) if match.found else (0, 0, 255)
         cv.rectangle(image, match.box[:2], match.box[2:], color, 2)
-        cv.drawMarker(image, match.point, color, cv.MARKER_CROSS, 20, 2)
+        cv.drawMarker(image, match.aim, color, cv.MARKER_CROSS, 20, 2)
         path = save_image(DEBUG_DIR / "test.png", image)
         print(f"{'FOUND' if match.found else 'NOT FOUND'}: "
               f"score {match.score:.2f} (needs {config.match_threshold}), "
@@ -129,8 +129,8 @@ class App:
             state = "PAUSED " if agent and agent.paused else "FISHING "
             state += clock(time.monotonic() - self.start_time)
         lure = "on" if self.lure else "off"
-        if self.lure and self.fishing and agent and agent.lure_time is not None:
-            lure += ", next in " + clock(agent.lure_time + agent.config.lure_interval - time.monotonic())
+        if self.lure and self.fishing and agent and agent.next_lure_time is not None:
+            lure += ", next in " + clock(agent.next_lure_time - time.monotonic())
         return [
             f"WOWZER {self.version} | {state} | Zone: {self.zone} | Lure: {lure}",
             f"Casts: {agent.casts if agent else 0} | Bites: {agent.bites if agent else 0}",
