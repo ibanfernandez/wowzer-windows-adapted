@@ -1,0 +1,35 @@
+{
+  "window_title": "World of Warcraft",
+  "start_stop_key": "f10",
+  "cast_key": "1",
+  "lure_enabled": true,
+  "lure_key": "2",
+  "lure_interval": 605,
+  "clams_enabled": false,
+  "clams_key": "3",
+  "clams_interval": 1200,
+  "fishing_timeout": 30,
+  "max_failed_casts": 10,
+  "match_threshold": 0.725,
+  "min_color_contrast": 0.15,
+  "match_scales": [1.0, 0.9, 1.1],
+  "search_region": [0.15, 0.0, 0.85, 0.75],
+  "dip_pixels": 5,
+  "splash_drop": 0.35,
+  "zone": "Ventormenta",
+  "human_profile": "balanced",
+  "break_enabled": true,
+  "break_after": [1500, 4200],
+  "break_duration": [120, 600],
+  "micro_pause_chance": 0.12,
+  "lapse_chance": 0.02,
+  "lure_jitter": 0.12,
+  "presets": {
+    "Ventormenta": {
+      "match_threshold": 0.66,
+      "min_color_contrast": 0.15,
+      "dip_pixels": 5,
+      "splash_drop": 0.35
+    }
+  }
+}

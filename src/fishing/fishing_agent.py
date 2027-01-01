@@ -1,190 +1,229 @@
-import cv2 as cv
-import numpy as np
-import pyautogui
 import time
-from threading import Thread
-import os
+from datetime import datetime
+
+import cv2 as cv
+
+from config import ASSETS_DIR, DEBUG_DIR, LOGS_DIR
+from fishing.vision import find_bobber, load_templates, make_detector
+from human import FailSafeError, Humanizer
+from screen import foreground_title
+
+
+class Stopped(Exception):
+    """Ends the fishing loop. The message is shown to the user."""
+
+
+class FocusLost(Exception):
+    """Another window is in front, so keys and clicks would go there."""
+
+
+def save_image(path, image):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # imencode, because imwrite fails on Windows paths with accents
+    cv.imencode(".png", image)[1].tofile(path)
+    return path
 
 
 class FishingAgent:
-    def __init__(self, main_agent):
-        self.main_agent = main_agent
-        
-        # interpolate here_path to get the path to the fishing target image
-        here_path = os.path.dirname(os.path.realpath(__file__))
-        self.fishing_target = cv.imread(
-            os.path.join(
-                here_path,
-                "assets", "fishing_target.png"
-            )
-        )
-        
-        self.fishing_thread = None
-        self.lure_accessory_timer = 0
-        self.lure_accessory_duration = 600  # 10 minutes
-        self.lure_accessory_cast_duration = 5  # 5 seconds
-        self.open_clams_timer = time.time()
-        self.fishing_timeout = 20  # seconds
+    WATCH_MARGIN = 45  # pixels captured around the bobber
+    FRAME_TIME = 0.03
+    FOCUS_WAIT = 20
+    LOW_MARGIN = 0.08  # above the threshold, still worth a picture
+    MAX_PICTURES = 30  # per session
 
-    def cast_lure(self):
-        print("Casting!...")
-        self.fishing = True
-        self.cast_time = time.time()
-        pyautogui.press('1')
-        # Random delay to find the lure
-        time.sleep(self.get_random_sleep_time_in_ms(750, 3000))
-        self.find_lure()
+    def __init__(self, config, screen, stop_event, zone, lure_time=None, human=None):
+        self.config = config
+        self.screen = screen
+        self.stop_event = stop_event
+        self.zone = zone
+        self.templates = load_templates(ASSETS_DIR)
+        self.human = human or Humanizer(config)
+        self.human.wait = self.pause
+        self.lure_time = lure_time  # when the last lure was used
+        self.next_lure_time = None
+        if lure_time is not None:
+            self.next_lure_time = lure_time + self.human.interval(config.lure_interval)
+        self.next_clams_time = time.monotonic() + self.human.interval(config.clams_interval)
+        self.next_break = None
+        self.paused = False
+        self.casts = self.bites = self.pictures = 0
+        self.detector = None
 
-    def find_lure(self, threshold=0.725, max_attempts=10):
-        """
-        Busca el señuelo en la pantalla iterativamente hasta que el valor de coincidencia
-        sea mayor o igual al umbral (threshold) o se alcance el número máximo de intentos.
-        
-        :param threshold: Valor mínimo de coincidencia aceptable (0.0 a 1.0).
-        :param max_attempts: Número máximo de intentos para encontrar el señuelo.
-        """
-        attempts = 0
-        while attempts < max_attempts:
-            # Realizar la coincidencia de plantillas
-            lure_location = cv.matchTemplate(self.main_agent.cur_img, self.fishing_target, cv.TM_CCOEFF_NORMED)
-            min_val, max_val, min_loc, max_loc = cv.minMaxLoc(lure_location)
+    def check(self, need_focus=True):
+        if self.stop_event.is_set():
+            raise Stopped("Stopped.")
+        if need_focus and not self.screen.game_focused():
+            raise FocusLost
 
-            print(f"Attempt {attempts + 1}: Max correlation = {max_val}")  # Depuración
-
-            # Verificar si el valor de coincidencia supera el umbral
-            if max_val >= threshold:
-                print("Lure found!")
-                self.lure_location = max_loc
-                self.move_to_lure()
-                return  # Salir de la función si se encuentra el señuelo
-
-            # Incrementar el contador de intentos
-            attempts += 1
-            time.sleep(0.1)  # Esperar un poco antes de intentar nuevamente
-
-        # Si no se encuentra el señuelo después de los intentos, manejar el caso
-        print(f"Failed to find lure after {max_attempts} attempts.")
-        self.cast_lure()
-
-    def move_to_lure(self):
-        if self.lure_location:
-            # print lure location
-            print("Moving to lure location: " + str(self.lure_location))
-            pyautogui.moveTo(self.lure_location[0] + 32, self.lure_location[1] + 5, .45, pyautogui.easeOutQuad)
-            self.watch_lure()
-        else:
-            print("Warning: Attempted to move to lure_location, but lure_location is None (fishing_agent.py line 32)")
-            return False
-
-    def watch_lure(self):
-        time_start = time.time()
-        last_log_time = int(time.time())
-        print("Watching lure...")
-        
+    def pause(self, seconds, need_focus=True):
+        end = time.monotonic() + seconds
         while True:
-            pixel_color = self.main_agent.cur_imgHSV[self.lure_location[1] + 5][self.lure_location[0] + 32]
-        
-            if (time.time() - time_start >= self.fishing_timeout):
-                print("Fishing timeout!")
-                break
-            
-            # Print pixel_color and lure location every 0.5 seconds
-            if (time.time() - last_log_time >= 0.5): 
-                print("Pixel_color HSL: " + str(pixel_color))
-                last_log_time = time.time()
+            self.check(need_focus)
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.05))
 
-            # if self.main_agent.zone == "Dustwallow":
-            #     #print("Dustwallow day")
-            #     if pixel_color[0] >= 20 or pixel_color[1] < 60 or pixel_color[2] < 40:
-            #         print("Bite detected!")
-            #         break
-            # elif self.main_agent.zone == "Feralas" and self.main_agent.time == "night":
-            #     #print("Feralas night")
-            #     if pixel_color[0] >= 70:
-            #         print("Bite detected!")
-            #         break
-     
-            if self.main_agent.zone == "Tanaris":
-                if pixel_color[1] < 0 or pixel_color[2] > 200:
-                    print("Bite detected!")
-                    break
-            if self.main_agent.zone == "Hinterlands":
-                if pixel_color[1] < 90 or pixel_color[2] > 180:
-                    print("Bite detected!")
-                    break
-            elif self.main_agent.zone == "Stormwind":
-                if pixel_color[1] < 85 or pixel_color[2] > 215:
-                    print("Bite detected!")
-                    break
-            elif self.main_agent.zone == "Azshara":
-                if pixel_color[1] < 80 or pixel_color[2] > 200:
-                   print("Bite detected!")
-                   break
-        print("Last Pixel HSL: " + str(pixel_color))
-        time.sleep(self.get_random_sleep_time_in_ms(100, 800))
-        self.pull_line()
+    def wait_for_game(self, timeout=None):
+        """Wait until the game is in front. Without a timeout, wait forever."""
+        self.paused = True
+        start = time.monotonic()
+        hint = False
+        while not self.screen.game_focused():
+            waited = time.monotonic() - start
+            if timeout and waited > timeout:
+                raise Stopped("The game window did not come to the front. " + self.title_help())
+            if not hint and waited > self.FOCUS_WAIT:
+                hint = True
+                print(self.title_help())
+            self.pause(0.1, need_focus=False)
+        self.pause(1)
+        self.screen.locate()
+        self.paused = False
 
-    def pull_line(self):
-        print("Tirando de la caña...")
-        pyautogui.rightClick()
-        self.run()
-    
-    def use_lure_accessory(self):
-        # If lure accesory timer pass 10 minutes, press 2 to use lure accesory
-        if (time.time() - self.lure_accessory_timer >= (self.lure_accessory_duration + self.lure_accessory_cast_duration) or self.lure_accessory_timer == 0):
-            print("Using lure accesory...")
-            pyautogui.press('2')
-            self.lure_accessory_timer = time.time()
-            # Wait 5 seconds to lure accesory casting
-            time.sleep(5)
-    
-        # Print remaining time to use lure accesory
-        remaining_time = (self.lure_accessory_duration + self.lure_accessory_cast_duration) - (time.time() - self.lure_accessory_timer)
-        print("Remaining time to use lure accesory: " + str(remaining_time) + " seconds")
-    
-    def open_clams_from_bag(self):
-        # If open clam timer pass 20 minutes, press 3 (20 times) to open clams
-        if (time.time() - self.open_clams_timer >= 1200):
-            print("Opening clams from bag...")
-            self.open_clams_timer = time.time()
-            for i in range(20):
-                pyautogui.press('3')
-                time.sleep(self.get_random_sleep_time_in_ms(200, 350))
+    def title_help(self):
+        return (f'Looking for a window titled "{self.screen.window_title}". The active one is '
+                f'"{foreground_title()}". If that is the game, set window_title in config.json.')
 
-         # Print remaining time to open clams
-        remaining_time = (1200) - (time.time() - self.open_clams_timer)
-        print("Remaining time to open clams: " + str(remaining_time) + " seconds")
-       
     def run(self):
-        if self.main_agent.cur_img is None:
-            print("Image capture not found!  Did you start the screen capture thread?")
+        """Fish until something stops the loop. Blocks the calling thread."""
+        failed = 0
+        try:
+            while True:
+                try:
+                    if not self.screen.game_focused():
+                        print("Waiting for the game window. Fishing goes on when you switch to it.")
+                    self.wait_for_game()
+                    print(f"Fishing in zone {self.zone}.")
+                    self.schedule_break()
+                    while True:
+                        self.maybe_break()
+                        self.use_items()
+                        if self.fish_once():
+                            failed = 0
+                            continue
+                        failed += 1
+                        if failed >= self.config.max_failed_casts:
+                            path = save_image(DEBUG_DIR / "bobber_not_found.png", self.screen.grab())
+                            raise Stopped(f"Stopped: bobber not found in {failed} casts in a row. "
+                                          f"Calibrate with C. Screenshot: {path}")
+                except FocusLost:
+                    self.paused = True
+        except Stopped as reason:
+            print(reason)
+        except FailSafeError:
+            print("Stopped: the mouse is in a corner of the screen.")
+        finally:
+            print(f"Casts: {self.casts}. Bites detected: {self.bites}.")
+
+    def set_lure(self, enabled):
+        """Can be called while fishing. Turning it on applies a lure at once."""
+        self.config.lure_enabled = enabled
+        self.lure_time = None
+        self.next_lure_time = None
+
+    def schedule_break(self):
+        if not self.config.break_enabled:
+            self.next_break = None
             return
+        delay, _ = self.human.break_schedule()
+        self.next_break = time.monotonic() + delay
 
-        # Fishing delay between fish iteration
-        sleep_seconds = self.get_random_sleep_time(1, 2)
-        print("Starting fishing thread in " + str(sleep_seconds) + " seconds...")
-        time.sleep(sleep_seconds)
+    def maybe_break(self):
+        if self.next_break is None or time.monotonic() < self.next_break:
+            return
+        delay, duration = self.human.break_schedule()
+        print(f"Taking a break for {duration:.0f} s")
+        self.pause(duration)
+        self.next_break = time.monotonic() + delay
 
-        # Open clams from bag to keep space on bag
-        self.open_clams_from_bag()
+    def use_items(self):
+        config = self.config
+        now = time.monotonic()
+        if config.clams_enabled and now >= self.next_clams_time:
+            print("Opening clams...")
+            for _ in range(self.human.clams_count()):
+                self.press(config.clams_key)
+                self.pause(self.human.clams_pause())
+            self.next_clams_time = now + self.human.interval(config.clams_interval)
+        if config.lure_enabled and (self.next_lure_time is None or now >= self.next_lure_time):
+            # Wait a little so pressing the lure does not overlap looting a fish
+            self.pause(self.human.lure_delay())
+            if not config.lure_enabled:
+                return
+            now = time.monotonic()
+            print("Putting the lure on the rod...")
+            self.press(config.lure_key)
+            self.pause(self.human.lure_settle())
+            self.lure_time = now
+            self.next_lure_time = now + self.human.interval(config.lure_interval)
 
-        # Use lure accesory
-        self.use_lure_accessory()
+    def press(self, key):
+        self.check()
+        self.human.press(key)
 
-        # Start fishing thread
-        self.fishing_thread = Thread(
-            target=self.cast_lure, 
-            args=(),
-            name="fishing thread",
-            daemon=True)    
-        self.fishing_thread.start()
-    
-    # Get random sleep seconds between min_time and max_time
-    @staticmethod
-    def get_random_sleep_time(min_time, max_time):
-        return np.random.randint(min_time, max_time + 1)
+    def fish_once(self):
+        """One cast. Returns False only if the bobber was not found."""
+        self.pause(self.human.idle_before_cast())
+        self.casts += 1
+        print(f"Cast {self.casts}")
+        self.press(self.config.cast_key)
+        cast_time = time.monotonic()
+        self.pause(self.human.idle_after_cast())
 
-    # Sleep milliseconds between min_time and max_time
-    @staticmethod
-    def get_random_sleep_time_in_ms(min_time, max_time):
-        return np.random.randint(min_time, max_time) / 1000.0
+        match = self.find()
+        if match is None:
+            return False
+        self.check()
+        target = self.human.jitter_point(match.aim, match.box)
+        self.human.move_to(*self.screen.to_desktop(target))
+        self.pause(self.human.hover())  # let the mouse-over highlight settle
+
+        if self.watch(match.point, cast_time + self.config.fishing_timeout):
+            self.bites += 1
+            print(f"Bite detected! After {time.monotonic() - cast_time:.1f} s ({self.detector.describe()})")
+            self.pause(self.human.reaction())
+            self.human.click("right")
+        else:
+            print(f"No bite before the timeout ({self.detector.describe()})")
+        return True
+
+    def find(self, attempts=10):
+        best = None
+        for _ in range(attempts):
+            image = self.screen.grab()
+            match = find_bobber(image, self.templates, self.config)
+            if match and match.found:
+                if match.score < self.config.match_threshold + self.LOW_MARGIN:
+                    x, y = match.point
+                    self.keep_picture("low", image[max(0, y - 80):y + 80, max(0, x - 80):x + 80])
+                print(f"Bobber found (score {match.score:.2f}, colour {match.contrast:.2f})")
+                return match
+            if match and (best is None or match.score > best.score):
+                best = match
+            self.pause(0.1)
+        if best:
+            print(f"Bobber not found (best score {best.score:.2f}, colour {best.contrast:.2f})")
+            self.keep_picture("missed", image)
+        return None
+
+    def keep_picture(self, reason, image):
+        """Save what was hard to recognise, to improve the template later."""
+        if self.pictures < self.MAX_PICTURES:
+            self.pictures += 1
+            save_image(LOGS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{reason}.png", image)
+
+    def watch(self, point, end):
+        x, y = point
+        margin = self.WATCH_MARGIN
+        box = (max(0, x - margin), max(0, y - margin),
+               min(self.screen.width, x + margin), min(self.screen.height, y + margin))
+        center = (x - box[0], y - box[1])
+        detector = self.detector = make_detector(self.zone, self.config)
+        while time.monotonic() < end:
+            start = time.monotonic()
+            self.check()
+            if detector.update(self.screen.grab(box), center):
+                return True
+            time.sleep(max(0, self.FRAME_TIME - (time.monotonic() - start)))
+        return False
